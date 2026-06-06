@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Letter Storm — AI Name Animation</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap');
+
+    body {
+      background: #07070f;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Space Mono', monospace;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    #wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 900px;
+      padding: 0 16px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      border-radius: 16px;
+      background: #07070f;
+    }
+
+    #controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+
+    #controls label {
+      font-size: 11px;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: #555;
+    }
+
+    #name-select {
+      appearance: none;
+      background: #111122;
+      color: #c8c8ff;
+      border: 1px solid #2a2a4a;
+      border-radius: 8px;
+      padding: 8px 36px 8px 14px;
+      font-family: 'Space Mono', monospace;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23666' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      transition: border-color 0.2s;
+    }
+    #name-select:hover { border-color: #5555aa; }
+    #name-select option { background: #111122; }
+
+    #phase-indicator {
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #333;
+      min-width: 90px;
+      text-align: center;
+      transition: color 0.4s;
+    }
+
+    #credit {
+      margin-top: 14px;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: #222;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<div id="wrapper">
+  <canvas id="storm-canvas"></canvas>
+
+  <div id="controls">
+    <label for="name-select">AI Model</label>
+    <select id="name-select">
+      <option value="CLAUDE">Claude</option>
+      <option value="GEMINI">Gemini</option>
+      <option value="GPT-4">GPT-4</option>
+      <option value="GROK">Grok</option>
+      <option value="LLAMA">Llama</option>
+      <option value="MISTRAL">Mistral</option>
+      <option value="COPILOT">Copilot</option>
+      <option value="PERPLEXITY">Perplexity</option>
+    </select>
+    <span id="phase-indicator">— storm —</span>
+  </div>
+
+  <p id="credit">letter storm · canvas 2d · no dependencies</p>
+</div>
+
+<script>
+  const canvas = document.getElementById('storm-canvas');
+  const ctx = canvas.getContext('2d');
+  const sel = document.getElementById('name-select');
+  const phaseEl = document.getElementById('phase-indicator');
+
+  const W = 900, H = 420;
+  canvas.width = W;
+  canvas.height = H;
+
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*+=?';
+  const PALETTE = [
+    '#818cf8','#a78bfa','#38bdf8','#f472b6',
+    '#34d399','#fbbf24','#e879f9','#fb923c','#6ee7b7'
+  ];
+
+  const N = 380;
+  let TARGET = 'CLAUDE';
+  let particles = [];
+  let phase = 'storm';
+  let phaseTimer = 0;
+
+  const DUR = { storm: 150, forming: 100, hold: 90, dissolving: 80 };
+  const PHASE_LABELS = { storm: '— storm —', forming: '◎ forming', hold: '● hold', dissolving: '◌ dissolving' };
+
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+  function easeInOut(t) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; }
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function sampleWord(word) {
+    const fontSize = Math.min(108, Math.floor(W * 0.12));
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const oc = off.getContext('2d');
+    oc.font = `800 ${fontSize}px 'Syne', 'Space Mono', monospace`;
+    const tw = oc.measureText(word).width;
+    const ox = (W - tw) / 2;
+    const oy = H / 2 + fontSize * 0.36;
+    oc.fillStyle = '#fff';
+    oc.fillText(word, ox, oy);
+    const data = oc.getImageData(0, 0, W, H).data;
+    const pts = [];
+    const step = Math.max(4, Math.floor(8 - word.length * 0.3));
+    for (let y = 0; y < H; y += step)
+      for (let x = 0; x < W; x += step)
+        if (data[(y * W + x) * 4 + 3] > 100) pts.push([x, y]);
+    return pts;
+  }
+
+  function initParticles() {
+    const targets = sampleWord(TARGET);
+    const tlen = targets.length;
+    particles = Array.from({ length: N }, (_, i) => {
+      const t = targets[i % tlen];
+      return {
+        x: rnd(0, W), y: rnd(0, H),
+        tx: t[0] + rnd(-3, 3), ty: t[1] + rnd(-3, 3),
+        char: pick(ALPHABET),
+        color: pick(PALETTE),
+        size: rnd(9, 16),
+        angle: rnd(0, Math.PI * 2),
+        spin: rnd(-0.12, 0.12),
+        alpha: rnd(0.4, 1),
+
+        swirleAngle: rnd(0, Math.PI * 2),
+        swirleR: rnd(30, 160),
+        swirleSpeed: rnd(0.012, 0.038) * (Math.random() < 0.5 ? 1 : -1),
+        cx: rnd(W * 0.15, W * 0.85),
+        cy: rnd(H * 0.15, H * 0.85),
+        driftVX: rnd(-0.6, 0.6),
+        driftVY: rnd(-0.6, 0.6),
+
+        stormX: rnd(0, W),
+        stormY: rnd(0, H),
+      };
+    });
+  }
+
+  function updateStorm(p) {
+    p.swirleAngle += p.swirleSpeed;
+    p.cx += p.driftVX;
+    p.cy += p.driftVY;
+    if (p.cx < 60 || p.cx > W - 60) p.driftVX *= -1;
+    if (p.cy < 40 || p.cy > H - 40) p.driftVY *= -1;
+
+    const tx = p.cx + Math.cos(p.swirleAngle) * p.swirleR;
+    const ty = p.cy + Math.sin(p.swirleAngle) * p.swirleR;
+    p.stormX += (tx - p.stormX) * 0.05;
+    p.stormY += (ty - p.stormY) * 0.05;
+    p.x = p.stormX;
+    p.y = p.stormY;
+    p.angle += p.spin;
+    p.alpha = 0.25 + Math.abs(Math.sin(p.swirleAngle * 1.3)) * 0.75;
+    if (Math.random() < 0.004) p.char = pick(ALPHABET);
+  }
+
+  let raf;
+  function animate() {
+    raf = requestAnimationFrame(animate);
+
+    ctx.fillStyle = 'rgba(7,7,15,0.28)';
+    ctx.fillRect(0, 0, W, H);
+
+    phaseTimer++;
+
+    if (phase === 'storm' && phaseTimer > DUR.storm) {
+      phase = 'forming'; phaseTimer = 0;
+      particles.forEach(p => { p.stormX = p.x; p.stormY = p.y; });
+    } else if (phase === 'forming' && phaseTimer > DUR.forming) {
+      phase = 'hold'; phaseTimer = 0;
+    } else if (phase === 'hold' && phaseTimer > DUR.hold) {
+      phase = 'dissolving'; phaseTimer = 0;
+    } else if (phase === 'dissolving' && phaseTimer > DUR.dissolving) {
+      phase = 'storm'; phaseTimer = 0;
+      particles.forEach(p => {
+        p.stormX = p.x; p.stormY = p.y;
+        p.char = pick(ALPHABET);
+        p.swirleAngle = rnd(0, Math.PI * 2);
+        p.swirleR = rnd(30, 160);
+        p.cx = rnd(W * 0.15, W * 0.85);
+        p.cy = rnd(H * 0.15, H * 0.85);
+        p.driftVX = rnd(-0.6, 0.6);
+        p.driftVY = rnd(-0.6, 0.6);
+      });
+    }
+
+    phaseEl.textContent = PHASE_LABELS[phase];
+
+    const prog = Math.min(phaseTimer / DUR[phase], 1);
+
+    particles.forEach((p, i) => {
+      if (phase === 'storm') {
+        updateStorm(p);
+      } else if (phase === 'forming') {
+        const e = easeInOut(prog);
+        p.x = p.stormX + (p.tx - p.stormX) * e;
+        p.y = p.stormY + (p.ty - p.stormY) * e;
+        p.angle *= (1 - e * 0.15);
+        p.alpha = 0.3 + e * 0.7;
+        if (prog < 0.6 && Math.random() < 0.03) p.char = pick(ALPHABET);
+      } else if (phase === 'hold') {
+        p.x = p.tx + Math.sin(phaseTimer * 0.04 + i * 0.7) * 1.5;
+        p.y = p.ty + Math.cos(phaseTimer * 0.04 + i * 0.9) * 1.5;
+        p.angle *= 0.94;
+        p.alpha = 0.8 + Math.sin(phaseTimer * 0.07 + i * 0.5) * 0.2;
+      } else if (phase === 'dissolving') {
+        const e = easeOut(prog);
+        const bx = p.tx + Math.cos(i * 2.399) * e * e * 380;
+        const by = p.ty + Math.sin(i * 2.399 + 1.1) * e * e * 380;
+        p.x = bx; p.y = by;
+        p.stormX = bx; p.stormY = by;
+        p.angle += p.spin * (1 + e * 5);
+        p.alpha = Math.max(0, 0.9 - e * 0.95);
+        if (Math.random() < 0.07) p.char = pick(ALPHABET);
+      }
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      ctx.font = `700 ${p.size}px 'Space Mono', monospace`;
+      ctx.fillStyle = p.color;
+      if (phase === 'hold') {
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+      } else if (phase === 'forming' && prog > 0.5) {
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 4;
+      }
+      ctx.fillText(p.char, 0, 0);
+      ctx.restore();
+    });
+
+    if (phase === 'hold') {
+      const pulse = 0.12 + Math.sin(phaseTimer * 0.08) * 0.04;
+      const fontSize = Math.min(108, Math.floor(W * 0.12));
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.font = `800 ${fontSize}px 'Syne', 'Space Mono', monospace`;
+      ctx.fillStyle = '#a78bfa';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#a78bfa';
+      ctx.shadowBlur = 40;
+      ctx.fillText(TARGET, W / 2, H / 2);
+      ctx.restore();
+    }
+  }
+
+  function restart() {
+    TARGET = sel.value;
+    initParticles();
+    phase = 'storm';
+    phaseTimer = 0;
+  }
+
+  sel.addEventListener('change', restart);
+
+  // Load Google Fonts then start
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = 'https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap';
+  link.onload = () => { initParticles(); animate(); };
+  link.onerror = () => { initParticles(); animate(); };
+  document.head.appendChild(link);
+</script>
+</body>
+</html>

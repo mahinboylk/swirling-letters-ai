@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Letter Storm — AI Name Animation</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(ellipse at center, #0a0a25 0%, #020208 100%);
+  }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  // ============== CONFIGURATION ==============
+  const WORD = "Qwen";          // <-- Change this to any AI name / word
+  const PARTICLE_COUNT = 750;   // Number of swirling letters
+  const SAMPLE_STEP = 6;        // Pixel sampling density for the word shape
+  // ===========================================
+
+  let W, H;
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+  }
+  resize();
+
+  // Rasterize the word into target points
+  function sampleText() {
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#000';
+    octx.fillRect(0, 0, W, H);
+    octx.fillStyle = '#fff';
+    const fs = Math.min(W * 0.25, 320);
+    octx.font = `900 ${fs}px "Helvetica Neue", "Arial Black", Arial, sans-serif`;
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillText(WORD, W / 2, H / 2);
+
+    const img = octx.getImageData(0, 0, W, H);
+    const pts = [];
+    for (let y = 0; y < H; y += SAMPLE_STEP) {
+      for (let x = 0; x < W; x += SAMPLE_STEP) {
+        const i = (y * W + x) * 4;
+        if (img.data[i] > 128) pts.push({ x, y });
+      }
+    }
+    return pts;
+  }
+
+  let particles = [];
+  let targets = [];
+
+  function build() {
+    targets = sampleText();
+    particles = [];
+    const cx = W / 2, cy = H / 2;
+    const n = Math.min(targets.length || 1, PARTICLE_COUNT);
+    const shuffled = targets.slice().sort(() => Math.random() - 0.5);
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*+=<>";
+    for (let i = 0; i < n; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const r = 150 + Math.random() * Math.min(W, H) * 0.3;
+      particles.push({
+        x: cx + Math.cos(angle) * r,
+        y: cy + Math.sin(angle) * r,
+        vx: (Math.random() - 0.5) * 3,
+        vy: (Math.random() - 0.5) * 3,
+        tx: shuffled[i].x,
+        ty: shuffled[i].y,
+        ch: chars[Math.floor(Math.random() * chars.length)],
+        hue: 180 + Math.random() * 80,
+        size: 10 + Math.random() * 5,
+        orbitR: 180 + Math.random() * Math.min(W, H) * 0.25,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
+  build();
+  window.addEventListener('resize', () => {
+    resize();
+    build();
+    transition(STORM);
+  });
+
+  // ============== STATE MACHINE ==============
+  const STORM = 0, ALIGN = 1, HOLD = 2, DISSOLVE = 3;
+  let state = STORM, tState = 0;
+
+  function transition(s) {
+    state = s;
+    tState = 0;
+    if (s === DISSOLVE) {
+      // Give particles an outward kick so they fly back into the storm
+      const cx = W / 2, cy = H / 2;
+      for (const p of particles) {
+        const dx = p.x - cx, dy = p.y - cy;
+        const d = Math.hypot(dx, dy) || 1;
+        p.vx += (dx / d) * 5 + (Math.random() - 0.5) * 4;
+        p.vy += (dy / d) * 5 + (Math.random() - 0.5) * 4;
+      }
+    }
+  }
+
+  // ============== RENDER LOOP ==============
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    tState += dt;
+
+    // Phase durations (seconds)
+    if (state === STORM    && tState > 2.8) transition(ALIGN);
+    else if (state === ALIGN   && tState > 2.2) transition(HOLD);
+    else if (state === HOLD    && tState > 2.0) transition(DISSOLVE);
+    else if (state === DISSOLVE && tState > 2.5) transition(STORM);
+
+    // Motion-blur trail
+    ctx.fillStyle = 'rgba(5, 5, 20, 0.22)';
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W / 2, cy = H / 2;
+    const t = now * 0.001;
+
+    ctx.font = 'bold 13px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const p of particles) {
+      const dx = p.x - cx, dy = p.y - cy;
+      const dist = Math.hypot(dx, dy) || 0.001;
+
+      // Swirl intensity depends on phase
+      let swirl;
+      if (state === STORM)        swirl = 1.0;
+      else if (state === ALIGN)   swirl = 0.15;
+      else if (state === HOLD)    swirl = 0.02;
+      else                         swirl = 1.2; // DISSOLVE
+
+      // Tangential (swirl) force
+      const sf = 0.5 * swirl / (dist * 0.004 + 1);
+      p.vx += (-dy / dist) * sf * dt * 60;
+      p.vy += ( dx / dist) * sf * dt * 60;
+
+      if (state === ALIGN || state === HOLD) {
+        // Pull toward target position on the word
+        const k = state === HOLD ? 0.22 : 0.07;
+        p.vx += (p.tx - p.x) * k;
+        p.vy += (p.ty - p.y) * k;
+        const damp = Math.pow(0.55, dt * 60);
+        p.vx *= damp; p.vy *= damp;
+      } else {
+        // Storm / dissolve: contain within a breathing orbit
+        const targetR = p.orbitR + Math.sin(t * 0.5 + p.phase) * 50;
+        const rd = (targetR - dist) * 0.0015 * dt * 60;
+        p.vx += (dx / dist) * rd;
+        p.vy += (dy / dist) * rd;
+        const damp = Math.pow(0.97, dt * 60);
+        p.vx *= damp; p.vy *= damp;
+      }
+
+      p.x += p.vx * dt * 60;
+      p.y += p.vy * dt * 60;
+
+      // Re-spawn if particle drifts far off-screen
+      if (p.x < -100 || p.x > W + 100 || p.y < -100 || p.y > H + 100) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 100 + Math.random() * 100;
+        p.x = cx + Math.cos(ang) * r;
+        p.y = cy + Math.sin(ang) * r;
+        p.vx = (Math.random() - 0.5) * 2;
+        p.vy = (Math.random() - 0.5) * 2;
+      }
+
+      // Shimmering color
+      const h = p.hue + Math.sin(t * 2 + p.phase) * 25;
+      ctx.fillStyle = `hsl(${h}, 90%, 65%)`;
+      ctx.fillText(p.ch, p.x, p.y);
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

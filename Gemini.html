@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Particle Storm</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0b0f19; /* Deep dark background */
+            font-family: sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        let width, height;
+        let particles = [];
+        const text = "GEMINI";
+        
+        // Animation Configuration
+        const CYCLE_DURATION = 12000; // 12 seconds per full loop
+        const FONT_SIZE = window.innerWidth < 800 ? 100 : 180; // Scale down for mobile
+        
+        function init() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            createParticles();
+        }
+
+        function createParticles() {
+            particles = [];
+            
+            // Create an off-screen canvas to stamp the text and read its pixels
+            const offScreen = document.createElement('canvas');
+            const offCtx = offScreen.getContext('2d');
+            offScreen.width = width;
+            offScreen.height = height;
+            
+            offCtx.fillStyle = 'white';
+            offCtx.font = `900 ${FONT_SIZE}px Arial, sans-serif`;
+            offCtx.textAlign = 'center';
+            offCtx.textBaseline = 'middle';
+            offCtx.fillText(text, width / 2, height / 2);
+            
+            // Extract pixel data
+            const data = offCtx.getImageData(0, 0, width, height).data;
+            const step = 7; // Gap between particles (lower = more particles, heavier performance)
+            
+            for (let y = 0; y < height; y += step) {
+                for (let x = 0; x < width; x += step) {
+                    const alpha = data[(y * width + x) * 4 + 3];
+                    // If the pixel is opaque, spawn a particle targeting this spot
+                    if (alpha > 128) {
+                        particles.push(new Particle(x, y));
+                    }
+                }
+            }
+        }
+
+        class Particle {
+            constructor(targetX, targetY) {
+                this.targetX = targetX;
+                this.targetY = targetY;
+                
+                // Chaotic storm parameters
+                this.angle = Math.random() * Math.PI * 2;
+                this.radius = Math.random() * (width / 1.5);
+                this.speed = (Math.random() - 0.5) * 0.02;
+                
+                // Assign a random character to the particle
+                const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*";
+                this.char = chars[Math.floor(Math.random() * chars.length)];
+                
+                // Color palette (Gemini-inspired blues and purples)
+                const colors = ['#38bdf8', '#818cf8', '#c084fc', '#e879f9', '#ffffff'];
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                
+                // Turbulence offsets to make the storm look natural, not perfectly circular
+                this.offsetX = Math.random() * 1000;
+                this.offsetY = Math.random() * 1000;
+                
+                this.x = 0;
+                this.y = 0;
+            }
+
+            update(time, ease) {
+                // Evolve the storm naturally
+                this.angle += this.speed;
+                this.offsetX += 0.005;
+                this.offsetY += 0.005;
+                
+                // Calculate where the particle should be during the chaotic "storm" phase
+                const turbulence = Math.sin(this.offsetX) * 150;
+                const stormX = width / 2 + Math.cos(this.angle) * (this.radius + turbulence);
+                const stormY = height / 2 + Math.sin(this.angle) * (this.radius + turbulence);
+                
+                // Linearly interpolate (lerp) between the storm coordinate and the target text coordinate based on 'ease'
+                this.x = stormX + (this.targetX - stormX) * ease;
+                this.y = stormY + (this.targetY - stormY) * ease;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.font = '10px monospace';
+                ctx.fillText(this.char, this.x, this.y);
+            }
+        }
+
+        // Smooth easing function for organic assembly and dissolution
+        function easeInOutCubic(x) {
+            return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+        }
+
+        function animate(time) {
+            // Fading background for a motion blur/trail effect
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.25)'; 
+            ctx.fillRect(0, 0, width, height);
+            
+            // Calculate where we are in the current loop (0 to CYCLE_DURATION)
+            const cycleTime = time % CYCLE_DURATION;
+            let ease = 0;
+            
+            /* Timeline Breakdown:
+               0 - 3s: Storm phase (Ease = 0)
+               3 - 5.5s: Assembly phase (Ease interpolates 0 -> 1)
+               5.5 - 8.5s: Hold phase (Ease = 1)
+               8.5 - 11s: Dissolve phase (Ease interpolates 1 -> 0)
+               11 - 12s: Storm phase 
+            */
+            if (cycleTime < 3000) {
+                ease = 0;
+            } else if (cycleTime < 5500) {
+                const progress = (cycleTime - 3000) / 2500;
+                ease = easeInOutCubic(progress);
+            } else if (cycleTime < 8500) {
+                ease = 1;
+            } else if (cycleTime < 11000) {
+                const progress = (cycleTime - 8500) / 2500;
+                ease = 1 - easeInOutCubic(progress);
+            } else {
+                ease = 0;
+            }
+
+            // Update and draw all particles
+            for (let i = 0; i < particles.length; i++) {
+                particles[i].update(time, ease);
+                particles[i].draw();
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // Handle window resizing cleanly
+        window.addEventListener('resize', () => {
+            init();
+        });
+        
+        // Start the application
+        init();
+        requestAnimationFrame(animate);
+    </script>
+</body>
+</html>

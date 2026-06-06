@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kimi - Letter Storm</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            background: #050508; 
+            overflow: hidden; 
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas { display: block; }
+    </style>
+<base target="_blank">
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        let width, height;
+        let particles = [];
+        let textPixels = [];
+
+        // Configuration
+        const config = {
+            particleCount: 1000,
+            text: 'Kimi',
+            fontSize: 160,
+            stormDuration: 2500,
+            formDuration: 3000,
+            holdDuration: 2500,
+            dissolveDuration: 2500,
+            chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+-=[]{}|;:,.<>?/~`'
+        };
+
+        const states = { STORM: 0, FORM: 1, HOLD: 2, DISSOLVE: 3 };
+        let currentState = states.STORM;
+        let stateStartTime = performance.now();
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            sampleTextPixels();
+        }
+
+        function sampleTextPixels() {
+            textPixels = [];
+            const offCanvas = document.createElement('canvas');
+            const offCtx = offCanvas.getContext('2d');
+            offCanvas.width = width;
+            offCanvas.height = height;
+
+            // Dynamic font sizing based on screen
+            const fontSize = Math.min(width * 0.2, height * 0.25, config.fontSize);
+            offCtx.fillStyle = 'white';
+            offCtx.font = `bold ${fontSize}px 'Courier New', monospace`;
+            offCtx.textAlign = 'center';
+            offCtx.textBaseline = 'middle';
+            offCtx.fillText(config.text, width / 2, height / 2);
+
+            const imageData = offCtx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+            const step = 3; // Sample every 3rd pixel for density
+
+            for (let y = 0; y < height; y += step) {
+                for (let x = 0; x < width; x += step) {
+                    const index = (y * width + x) * 4;
+                    if (data[index + 3] > 100) {
+                        textPixels.push({ x, y });
+                    }
+                }
+            }
+
+            // Shuffle for random assignment
+            textPixels.sort(() => Math.random() - 0.5);
+        }
+
+        class Particle {
+            constructor() {
+                this.reset();
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.startX = this.x;
+                this.startY = this.y;
+            }
+
+            reset() {
+                this.vx = (Math.random() - 0.5) * 6;
+                this.vy = (Math.random() - 0.5) * 6;
+                this.char = config.chars[Math.floor(Math.random() * config.chars.length)];
+                this.baseSize = Math.random() * 10 + 6;
+                this.size = this.baseSize;
+                this.targetX = 0;
+                this.targetY = 0;
+                this.hasTarget = false;
+                this.angle = Math.random() * Math.PI * 2;
+                this.angleSpeed = (Math.random() - 0.5) * 0.15;
+                this.radius = Math.random() * 150 + 30;
+                this.opacity = Math.random() * 0.6 + 0.4;
+                this.hue = Math.random() * 40 + 170; // Cyan-blue range
+                this.saturation = 60 + Math.random() * 40;
+                this.lightness = 60 + Math.random() * 30;
+                this.depth = Math.random();
+                this.wanderAngle = Math.random() * Math.PI * 2;
+                this.noiseOffset = Math.random() * 1000;
+            }
+
+            update(progress) {
+                switch (currentState) {
+                    case states.STORM:
+                        this.updateStorm();
+                        break;
+                    case states.FORM:
+                        this.updateForm(progress);
+                        break;
+                    case states.HOLD:
+                        this.updateHold();
+                        break;
+                    case states.DISSOLVE:
+                        this.updateDissolve(progress);
+                        break;
+                }
+
+                // Depth-based size
+                this.size = this.baseSize * (0.6 + this.depth * 0.4);
+            }
+
+            updateStorm() {
+                const time = performance.now() * 0.001;
+
+                // Multi-layered chaos: primary vortex + secondary turbulence
+                this.wanderAngle += (Math.random() - 0.5) * 0.3;
+
+                // Vortex force towards center with outward fling
+                const dx = width / 2 - this.x;
+                const dy = height / 2 - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy) + 0.1;
+
+                // Spiral vortex
+                const vortexStrength = 0.3;
+                this.vx += (-dy / dist) * vortexStrength + Math.cos(this.wanderAngle) * 0.5;
+                this.vy += (dx / dist) * vortexStrength + Math.sin(this.wanderAngle) * 0.5;
+
+                // Turbulence
+                this.vx += (Math.random() - 0.5) * 3;
+                this.vy += (Math.random() - 0.5) * 3;
+
+                // Damping
+                this.vx *= 0.92;
+                this.vy *= 0.92;
+
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Soft boundaries - nudge back
+                const margin = 100;
+                if (this.x < -margin) this.vx += 2;
+                if (this.x > width + margin) this.vx -= 2;
+                if (this.y < -margin) this.vy += 2;
+                if (this.y > height + margin) this.vy -= 2;
+
+                // Random character mutation
+                if (Math.random() < 0.03) {
+                    this.char = config.chars[Math.floor(Math.random() * config.chars.length)];
+                }
+
+                this.startX = this.x;
+                this.startY = this.y;
+            }
+
+            updateForm(progress) {
+                if (!this.hasTarget) {
+                    this.updateStorm();
+                    return;
+                }
+
+                // Cubic ease out
+                const t = 1 - Math.pow(1 - progress, 4);
+
+                // Add organic arrival noise
+                const noiseX = Math.sin(progress * Math.PI * 4 + this.noiseOffset) * 20 * (1 - progress);
+                const noiseY = Math.cos(progress * Math.PI * 4 + this.noiseOffset) * 20 * (1 - progress);
+
+                this.x = this.startX + (this.targetX - this.startX) * t + noiseX;
+                this.y = this.startY + (this.targetY - this.startY) * t + noiseY;
+
+                // Slow rotation of characters as they form
+                if (Math.random() < 0.05) {
+                    this.char = config.chars[Math.floor(Math.random() * config.chars.length)];
+                }
+
+                // Settle into calmer colors
+                this.hue = this.hue + (180 - this.hue) * t * 0.1;
+            }
+
+            updateHold() {
+                const time = performance.now() * 0.001;
+
+                // Gentle breathing
+                const breath = Math.sin(time * 2 + this.noiseOffset) * 0.5;
+                this.x = this.targetX + Math.sin(time + this.angle) * 1.5 + breath;
+                this.y = this.targetY + Math.cos(time + this.angle) * 1.5;
+
+                // Occasional sparkle
+                if (Math.random() < 0.02) {
+                    this.lightness = 80 + Math.random() * 20;
+                } else {
+                    this.lightness = 70 + Math.sin(time * 3 + this.noiseOffset) * 10;
+                }
+
+                // Rare character flip
+                if (Math.random() < 0.005) {
+                    this.char = config.chars[Math.floor(Math.random() * config.chars.length)];
+                }
+            }
+
+            updateDissolve(progress) {
+                if (!this.hasTarget) {
+                    this.updateStorm();
+                    return;
+                }
+
+                // Quadratic ease in
+                const t = progress * progress;
+
+                // Generate a storm destination based on angle and radius
+                const stormAngle = this.noiseOffset + progress * Math.PI * 2;
+                const stormRadius = this.radius * (1 + progress * 3);
+                const stormX = width / 2 + Math.cos(stormAngle) * stormRadius;
+                const stormY = height / 2 + Math.sin(stormAngle) * stormRadius;
+
+                this.x = this.targetX + (stormX - this.targetX) * t;
+                this.y = this.targetY + (stormY - this.targetY) * t;
+
+                // Reintroduce chaos
+                this.x += (Math.random() - 0.5) * 10 * t;
+                this.y += (Math.random() - 0.5) * 10 * t;
+
+                // Accelerate
+                this.vx = (Math.random() - 0.5) * 8 * t;
+                this.vy = (Math.random() - 0.5) * 8 * t;
+
+                if (Math.random() < 0.08) {
+                    this.char = config.chars[Math.floor(Math.random() * config.chars.length)];
+                }
+
+                // Return hue to chaotic range
+                this.hue = 180 + (this.hue - 180) * (1 - t);
+            }
+
+            draw() {
+                ctx.save();
+
+                // Depth-based alpha
+                const alpha = this.opacity * (0.5 + this.depth * 0.5);
+                ctx.globalAlpha = alpha;
+
+                const color = `hsl(${this.hue}, ${this.saturation}%, ${this.lightness}%)`;
+                ctx.fillStyle = color;
+                ctx.font = `${this.size}px 'Courier New', monospace`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                // Bloom effect for closer particles
+                if (this.depth > 0.6) {
+                    ctx.shadowColor = color;
+                    ctx.shadowBlur = 15 * this.depth;
+                }
+
+                ctx.fillText(this.char, this.x, this.y);
+                ctx.restore();
+            }
+        }
+
+        function initParticles() {
+            particles = [];
+            for (let i = 0; i < config.particleCount; i++) {
+                particles.push(new Particle());
+            }
+            assignTargets();
+        }
+
+        function assignTargets() {
+            particles.forEach((p, i) => {
+                if (i < textPixels.length) {
+                    p.targetX = textPixels[i].x;
+                    p.targetY = textPixels[i].y;
+                    p.hasTarget = true;
+                } else {
+                    // Excess particles orbit the text
+                    const angle = (i / config.particleCount) * Math.PI * 8;
+                    const dist = 80 + Math.random() * 120;
+                    p.targetX = width / 2 + Math.cos(angle) * dist;
+                    p.targetY = height / 2 + Math.sin(angle) * dist;
+                    p.hasTarget = true;
+                }
+            });
+        }
+
+        function updateState() {
+            const now = performance.now();
+            const elapsed = now - stateStartTime;
+            let progress = 0;
+            let shouldTransition = false;
+
+            switch (currentState) {
+                case states.STORM:
+                    if (elapsed > config.stormDuration) shouldTransition = true;
+                    break;
+                case states.FORM:
+                    progress = Math.min(elapsed / config.formDuration, 1);
+                    if (elapsed > config.formDuration) shouldTransition = true;
+                    break;
+                case states.HOLD:
+                    if (elapsed > config.holdDuration) shouldTransition = true;
+                    break;
+                case states.DISSOLVE:
+                    progress = Math.min(elapsed / config.dissolveDuration, 1);
+                    if (elapsed > config.dissolveDuration) shouldTransition = true;
+                    break;
+            }
+
+            if (shouldTransition) {
+                // Before transitioning, capture current positions as starts
+                if (currentState === states.HOLD) {
+                    particles.forEach(p => {
+                        p.startX = p.x;
+                        p.startY = p.y;
+                    });
+                } else if (currentState === states.STORM) {
+                    particles.forEach(p => {
+                        p.startX = p.x;
+                        p.startY = p.y;
+                    });
+                }
+
+                currentState = (currentState + 1) % 4;
+                stateStartTime = now;
+
+                if (currentState === states.FORM) {
+                    assignTargets();
+                }
+            }
+
+            return progress;
+        }
+
+        function animate() {
+            // Long trails for ethereal effect
+            ctx.fillStyle = 'rgba(5, 5, 12, 0.2)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Subtle radial ambient glow
+            const gradient = ctx.createRadialGradient(
+                width / 2, height / 2, 0,
+                width / 2, height / 2, Math.max(width, height) * 0.6
+            );
+            gradient.addColorStop(0, 'rgba(15, 25, 50, 0.08)');
+            gradient.addColorStop(0.5, 'rgba(8, 12, 30, 0.04)');
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+
+            const progress = updateState();
+
+            // Sort by depth for pseudo-3D
+            particles.sort((a, b) => a.depth - b.depth);
+
+            particles.forEach(p => {
+                p.update(progress);
+                p.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', () => {
+            resize();
+            // Reassign targets if in hold/form state
+            if (currentState === states.HOLD || currentState === states.FORM) {
+                assignTargets();
+            }
+        });
+
+        resize();
+        initParticles();
+        animate();
+    </script>
+</body>
+</html>

@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiMo — Letter Storm</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:#06060b}
+  canvas{display:block;position:fixed;inset:0}
+  body::after{
+    content:'';position:fixed;inset:0;
+    background:radial-gradient(ellipse at center,transparent 35%,rgba(0,0,0,0.55) 100%);
+    pointer-events:none;z-index:1
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const C  = document.getElementById('c');
+const $  = C.getContext('2d');
+let W, H, CX, CY;
+
+function resize(){
+  W  = C.width  = innerWidth;
+  H  = C.height = innerHeight;
+  CX = W / 2;
+  CY = H / 2;
+}
+
+/* ════════════════ Configuration ════════════════ */
+const WORD   = 'MiMo';
+const N      = Math.min(3000, Math.max(1000, innerWidth*innerHeight/500|0));
+const TRAIL  = 0.125;
+const FORM_T = 2.8;
+const HOLD_T = 2.4;
+const DISS_T = 2.8;
+const LOOP   = FORM_T + HOLD_T + DISS_T;
+const ABC    = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789αβγδεζηθ∞∑∏∫≈≠±×÷@#%&?!<>{}[]|~^';
+
+let tgts = [], pts = [];
+
+/* ════════════════ Text → pixel sample ═════════ */
+function sample(text){
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  c.width = W; c.height = H;
+  const fs = Math.min(W * 0.22, H * 0.2, 260);
+  g.fillStyle = '#fff';
+  g.font = `900 ${fs}px Anton,Arial Black,sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, CX, CY);
+  const d = g.getImageData(0,0,W,H).data;
+  const r = [];
+  const step = Math.max(3, fs/55|0);
+  for(let y=0;y<H;y+=step)
+    for(let x=0;x<W;x+=step)
+      if(d[(y*W+x)*4+3]>128) r.push({x,y});
+  return r;
+}
+
+function shuf(a){for(let i=a.length;i>1;){const j=Math.random()*i--|0;[a[i],a[j]]=[a[j],a[i]];}}
+
+function bind(){
+  for(let i=0;i<N;i++){
+    const p = pts[i];
+    if(i<tgts.length){p.tx=tgts[i].x;p.ty=tgts[i].y;p.isTxt=true;}
+    else{const a=Math.random()*6.283,r=30+Math.random()*110;
+      p.tx=CX+Math.cos(a)*r;p.ty=CY+Math.sin(a)*r;p.isTxt=false;}
+  }
+}
+
+/* ════════════════ Particle factory ═════════════ */
+function mkP(){
+  const oa=Math.random()*6.283;
+  const os=(0.25+Math.random()*1.3)*(Math.random()>.5?1:-1);
+  const maxR=Math.min(W,H);
+  const or=50+Math.random()*maxR*0.4;
+  const ocx=CX+(Math.random()-.5)*W*0.35;
+  const ocy=CY+(Math.random()-.5)*H*0.35;
+  const cool=Math.random()>.55;
+  return {
+    ch:ABC[Math.random()*ABC.length|0],
+    sz:2+Math.random()*5.5,
+    oa,os,or,ocx,ocy,
+    wp:Math.random()*6.283,
+    wa:5+Math.random()*22,
+    x:ocx+Math.cos(oa)*or,
+    y:ocy+Math.sin(oa)*or,
+    tx:CX,ty:CY,isTxt:false,
+    dl:Math.random(),
+    a:0.2+Math.random()*0.8,
+    hue:cool?200+Math.random()*50:32+Math.random()*20,
+    sat:20+Math.random()*55,
+    lit:42+Math.random()*48,
+    rot:Math.random()*6.283,
+    rv:(Math.random()-.5)*0.025
+  };
+}
+
+/* ════════════════ Init ═════════════════════════ */
+function init(){
+  resize();
+  $.fillStyle='#06060b';
+  $.fillRect(0,0,W,H);
+  pts=[];
+  for(let i=0;i<N;i++) pts.push(mkP());
+  tgts=sample(WORD);
+  shuf(tgts);
+  bind();
+}
+
+/* ════════════════ Easing ═══════════════════════ */
+const E=t=>t<.5?8*t*t*t*t:1-Math.pow(-2*t+2,4)/2;
+
+/* ════════════════ Render loop ══════════════════ */
+let prev=0;
+
+function frame(ms){
+  const t=ms*.001, dt=Math.min(t-prev,.05);
+  prev=t;
+
+  /* --- trail fade --- */
+  $.fillStyle=`rgba(6,6,11,${TRAIL})`;
+  $.fillRect(0,0,W,H);
+
+  /* --- phase --- */
+  const ct=t%LOOP;
+  let ph,pt;
+  if(ct<FORM_T)               {ph=0;pt=ct/FORM_T;}
+  else if(ct<FORM_T+HOLD_T)   {ph=1;pt=(ct-FORM_T)/HOLD_T;}
+  else                         {ph=2;pt=(ct-FORM_T-HOLD_T)/DISS_T;}
+
+  /* --- glow --- */
+  const gw=ph===1?1:ph===0?Math.max(0,(pt-.55)/.45):Math.max(0,1-pt/.4);
+  if(gw>.01){
+    const g=$.createRadialGradient(CX,CY,0,CX,CY,Math.min(W,H)*.36);
+    g.addColorStop(0,`rgba(230,190,55,${.075*gw})`);
+    g.addColorStop(.45,`rgba(175,135,38,${.03*gw})`);
+    g.addColorStop(1,'transparent');
+    $.fillStyle=g;$.fillRect(0,0,W,H);
+  }
+
+  /* --- particles --- */
+  for(const p of pts){
+    /* orbit update */
+    p.oa+=p.os*dt;
+    const wx=Math.sin(t*.73+p.wp)*p.wa;
+    const wy=Math.cos(t*.57+p.wp+1.1)*p.wa;
+    const ox=p.ocx+Math.cos(p.oa)*p.or+wx;
+    const oy=p.ocy+Math.sin(p.oa)*p.or+wy;
+
+    /* formation amount 0→1 */
+    let f=0;
+    if(ph===0){
+      const d=Math.max(0,(pt-p.dl*.38)/(1-p.dl*.38));
+      f=E(Math.min(1,d));
+    }else if(ph===1){
+      f=1;
+    }else{
+      const ad=p.dl*.38;
+      if(pt<ad){f=1;}
+      else{f=1-E(Math.min(1,(pt-ad)/(1-ad)));}
+    }
+
+    /* position */
+    p.x=ox+(p.tx-ox)*f;
+    p.y=oy+(p.ty-oy)*f;
+
+    /* flicker letters only in chaos */
+    if(f<.2&&Math.random()<.0025) p.ch=ABC[Math.random()*ABC.length|0];
+
+    /* colour blend toward gold */
+    const h =p.hue +(42-p.hue)*f*.85;
+    const s =p.sat  +f*30;
+    const l =p.lit  +f*(p.isTxt?16:5);
+    const al=p.a*(.22+f*.78);
+
+    /* breathe during hold */
+    const bS=ph===1?1+Math.sin(t*2.2+p.wp)*.065:1;
+    const sz=(p.sz+f*(p.isTxt?2.8:.7))*bS;
+
+    /* rotation (slows when formed) */
+    p.rot+=p.rv*(1-f*.92);
+
+    /* draw */
+    $.save();
+    $.translate(p.x,p.y);
+    $.rotate(p.rot);
+    $.globalAlpha=al;
+    $.fillStyle=`hsl(${h},${s}%,${l}%)`;
+    $.font=`${sz}px monospace`;
+    $.textAlign='center';
+    $.textBaseline='middle';
+    $.fillText(p.ch,0,0);
+    $.restore();
+  }
+
+  $.globalAlpha=1;
+  requestAnimationFrame(frame);
+}
+
+/* ════════════════ Start ════════════════════════ */
+let started=false;
+function go(){if(started)return;started=true;init();requestAnimationFrame(frame);}
+document.fonts.ready.then(go);
+setTimeout(go,3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GROK Storm</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            font-family: monospace;
+        }
+        canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 14px;
+            pointer-events: none;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="info">GROK</div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        let W = window.innerWidth;
+        let H = window.innerHeight;
+        canvas.width = W;
+        canvas.height = H;
+
+        const PARTICLE_COUNT = 3200;
+        const TEXT = "GROK";
+        const FONT_SIZE = Math.min(W * 0.22, 280);
+        
+        let particles = [];
+        let targets = [];
+        let phase = 0; // 0: chaos, 1: forming, 2: formed, 3: dissolving
+        let phaseProgress = 0;
+        let time = 0;
+        let lastSwitch = Date.now();
+
+        class Particle {
+            constructor() {
+                this.reset();
+            }
+            
+            reset() {
+                this.x = Math.random() * W;
+                this.y = Math.random() * H;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.vy = (Math.random() - 0.5) * 4;
+                this.size = Math.random() * 3 + 2.5;
+                this.char = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+                this.hue = 180 + Math.random() * 80;
+                this.alpha = 0.7 + Math.random() * 0.3;
+                this.targetX = 0;
+                this.targetY = 0;
+                this.homeX = 0;
+                this.homeY = 0;
+                this.angle = Math.random() * Math.PI * 2;
+                this.radius = Math.random() * 80 + 30;
+            }
+            
+            update() {
+                const now = Date.now();
+                const elapsed = (now - lastSwitch) / 1000;
+                
+                if (phase === 0 || phase === 3) {
+                    // Chaos / Dissolving - swirling storm
+                    const swirlForce = 0.08;
+                    const centerX = W / 2;
+                    const centerY = H / 2;
+                    
+                    const dx = this.x - centerX;
+                    const dy = this.y - centerY;
+                    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                    
+                    // Vortex force
+                    const vxSwirl = -dy / dist * swirlForce;
+                    const vySwirl = dx / dist * swirlForce;
+                    
+                    this.vx += vxSwirl + (Math.random() - 0.5) * 1.2;
+                    this.vy += vySwirl + (Math.random() - 0.5) * 1.2;
+                    
+                    // Turbulence
+                    this.vx += Math.sin(time * 0.01 + this.x * 0.01) * 0.6;
+                    this.vy += Math.cos(time * 0.008 + this.y * 0.01) * 0.6;
+                    
+                    // Dampening
+                    this.vx *= 0.96;
+                    this.vy *= 0.96;
+                    
+                } else if (phase === 1) {
+                    // Forming - move toward targets
+                    const tx = this.homeX;
+                    const ty = this.homeY;
+                    const dx = tx - this.x;
+                    const dy = ty - this.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                    
+                    const speed = Math.min(8, dist * 0.12);
+                    this.vx = dx / dist * speed;
+                    this.vy = dy / dist * speed;
+                    
+                    this.vx *= 0.92;
+                    this.vy *= 0.92;
+                } else if (phase === 2) {
+                    // Hold formed - gentle breathing
+                    this.vx *= 0.85;
+                    this.vy *= 0.85;
+                }
+                
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // Gentle bounds
+                if (this.x < 0) this.x = W;
+                if (this.x > W) this.x = 0;
+                if (this.y < 0) this.y = H;
+                if (this.y > H) this.y = 0;
+            }
+            
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = `hsl(${this.hue}, 90%, 85%)`;
+                ctx.font = `${this.size * 2.8}px monospace`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(this.char, this.x, this.y);
+                ctx.restore();
+            }
+        }
+
+        function generateTextTargets() {
+            targets = [];
+            const offscreen = document.createElement('canvas');
+            const offCtx = offscreen.getContext('2d');
+            
+            offscreen.width = W;
+            offscreen.height = H;
+            
+            offCtx.fillStyle = "#fff";
+            offCtx.font = `bold ${FONT_SIZE}px monospace`;
+            offCtx.textAlign = "center";
+            offCtx.textBaseline = "middle";
+            
+            const textX = W / 2;
+            const textY = H / 2 + FONT_SIZE * 0.15;
+            
+            offCtx.fillText(TEXT, textX, textY);
+            
+            const imageData = offCtx.getImageData(0, 0, W, H);
+            const data = imageData.data;
+            
+            const step = 3;
+            for (let y = 0; y < H; y += step) {
+                for (let x = 0; x < W; x += step) {
+                    const index = (y * W + x) * 4;
+                    if (data[index + 3] > 60) {
+                        targets.push({ x: x + (Math.random() - 0.5) * 12, y: y + (Math.random() - 0.5) * 12 });
+                    }
+                }
+            }
+            
+            // If too few targets (unlikely), duplicate
+            while (targets.length < PARTICLE_COUNT) {
+                targets.push(...targets.slice(0, PARTICLE_COUNT - targets.length));
+            }
+            
+            // Shuffle targets
+            targets.sort(() => Math.random() - 0.5);
+        }
+
+        function initParticles() {
+            particles = [];
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const p = new Particle();
+                particles.push(p);
+            }
+            
+            // Assign targets
+            for (let i = 0; i < particles.length; i++) {
+                if (targets[i]) {
+                    particles[i].homeX = targets[i].x;
+                    particles[i].homeY = targets[i].y;
+                    particles[i].targetX = targets[i].x;
+                    particles[i].targetY = targets[i].y;
+                }
+            }
+        }
+
+        function updatePhase() {
+            const now = Date.now();
+            const timeSinceSwitch = now - lastSwitch;
+            
+            if (phase === 0 && timeSinceSwitch > 4200) {
+                phase = 1; // start forming
+                lastSwitch = now;
+            } 
+            else if (phase === 1 && timeSinceSwitch > 3800) {
+                phase = 2; // hold formed
+                lastSwitch = now;
+            } 
+            else if (phase === 2 && timeSinceSwitch > 2600) {
+                phase = 3; // start dissolving
+                lastSwitch = now;
+            } 
+            else if (phase === 3 && timeSinceSwitch > 2800) {
+                phase = 0; // back to chaos
+                lastSwitch = now;
+                
+                // Reset some particles for seamless feel
+                for (let i = 0; i < particles.length * 0.3; i++) {
+                    const idx = Math.floor(Math.random() * particles.length);
+                    particles[idx].reset();
+                }
+            }
+        }
+
+        function animate() {
+            ctx.fillStyle = "rgba(0, 0, 0, 0.12)";
+            ctx.fillRect(0, 0, W, H);
+            
+            time += 1.2;
+            
+            updatePhase();
+            
+            for (let p of particles) {
+                p.update();
+                p.draw();
+            }
+            
+            // Very faint glow on formed text
+            if (phase === 2) {
+                ctx.save();
+                ctx.globalAlpha = 0.08;
+                ctx.shadowBlur = 60;
+                ctx.shadowColor = "#66ddff";
+                ctx.fillStyle = "#66ddff";
+                ctx.font = `bold ${FONT_SIZE}px monospace`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(TEXT, W/2, H/2 + FONT_SIZE * 0.15);
+                ctx.restore();
+            }
+            
+            requestAnimationFrame(animate);
+        }
+
+        function resize() {
+            W = window.innerWidth;
+            H = window.innerHeight;
+            canvas.width = W;
+            canvas.height = H;
+            
+            generateTextTargets();
+            initParticles();
+        }
+
+        window.addEventListener('resize', resize);
+        
+        // Initialize
+        generateTextTargets();
+        initParticles();
+        animate();
+        
+        // Keyboard interaction
+        document.addEventListener('keydown', (e) => {
+            if (e.key === "r" || e.key === "R") {
+                // Restart cycle
+                phase = 0;
+                lastSwitch = Date.now();
+                initParticles();
+            }
+        });
+    </script>
+</body>
+</html>
